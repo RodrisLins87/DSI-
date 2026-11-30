@@ -24,6 +24,13 @@ export function maskPhone(v: string): string {
   return '';
 }
 
+// "50740560" -> "50740-560"
+export function maskCEP(v: string): string {
+  const d = onlyDigits(v).slice(0, 8);
+  if (d.length > 5) return `${d.slice(0, 5)}-${d.slice(5)}`;
+  return d;
+}
+
 export function isValidCPF(value: string): boolean {
   const cpf = onlyDigits(value);
   if (cpf.length !== 11 || /^(\d)\1{10}$/.test(cpf)) return false;
