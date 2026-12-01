@@ -56,9 +56,6 @@ export default function HomeScreen({ navigation }: { navigation: any }) {
     async function carregarDados(): Promise<void> {
       const clinicaId = auth.currentUser?.uid;
       if (!clinicaId) return;
-      console.log('clinicaId do app:', clinicaId);
-      console.log('uid do Firebase Auth:', auth.currentUser?.uid);
-
       try {
         // 1. Nome da clínica
         const clinicaSnap = await getDoc(doc(db, 'clinicas', clinicaId));
