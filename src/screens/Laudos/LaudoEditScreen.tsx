@@ -1,6 +1,7 @@
 import {
-    View, ScrollView, Text, TextInput, TouchableOpacity, Modal, FlatList, ActivityIndicator, Linking, Alert,
+    View, ScrollView, Text, TextInput, TouchableOpacity, Modal, FlatList, ActivityIndicator, Alert, Image,
 } from 'react-native';
+
 import React, { useState, useEffect } from 'react';
 import { estilos } from './estilo_laudo';
 import { Ionicons, MaterialCommunityIcons, Feather } from '@expo/vector-icons';
@@ -12,24 +13,15 @@ import {
     collection, doc, getDoc, getDocs, updateDoc, serverTimestamp, query, where,
 } from 'firebase/firestore';
 import { ref, deleteObject } from 'firebase/storage';
-import { enviarArquivo, urlDoArquivo, apagarArquivo, nomeSeguro } from '../../lib/supabase';
+import { enviarArquivo, apagarArquivo, nomeSeguro } from '../../lib/supabase';
+import * as ImagePicker from 'expo-image-picker';
+import {
+    ArquivoEscolhido, ArquivoLaudo, LIMITE_ARQUIVOS, normalizarArquivos,
+} from '../../lib/arquivosLaudo';
+import VisualizadorLaudo from '../../components/VisualizadorLaudo';
 
 type Item = { id: string; nome: string; especialidade?: string };
 
-type Anexo = {
-    nome: string;
-    url: string | null;
-    caminho: string;
-    tamanho: number | null;
-    tipo: string | null;
-    storage: 'supabase' | 'firebase';
-};
-
-function formatarTamanho(bytes: number | null): string {
-    if (!bytes) return '';
-    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
 
 export default function LaudoEditScreen({ navigation, route }: { navigation: any; route: any }) {
     const [fontsLoaded] = useFonts({ Manrope_400Regular, Manrope_700Bold });
@@ -51,8 +43,11 @@ export default function LaudoEditScreen({ navigation, route }: { navigation: any
     const [dataExame, setDataExame] = useState('');
     const [observacoes, setObservacoes] = useState('');
 
-    const [anexo, setAnexo] = useState<Anexo | null>(null);
-    const [novoArquivo, setNovoArquivo] = useState<DocumentPicker.DocumentPickerAsset | null>(null);
+    const [anexos, setAnexos] = useState<ArquivoLaudo[]>([]);
+    const [novos, setNovos] = useState<ArquivoEscolhido[]>([]);
+    const [removidos, setRemovidos] = useState<ArquivoLaudo[]>([]);
+    const [progresso, setProgresso] = useState('');
+    const [visualizando, setVisualizando] = useState<ArquivoLaudo[] | null>(null);
 
     useEffect(() => {
         async function carregar() {
@@ -82,18 +77,8 @@ export default function LaudoEditScreen({ navigation, route }: { navigation: any
                     setDataExame(`${dd}/${mm}/${data.getFullYear()}`);
                 }
 
-                // Laudos novos (Supabase) têm arquivoUrl null, então basta ter o caminho
-                if (d.arquivoUrl || d.arquivoCaminho) {
-                    setAnexo({
-                        nome: d.nomeArquivo ?? 'arquivo',
-                        url: d.arquivoUrl ?? null,
-                        caminho: d.arquivoCaminho,
-                        tamanho: d.arquivoTamanho ?? null,
-                        tipo: d.arquivoTipo ?? null,
-                        // Laudos antigos não têm esse campo e continuam no Firebase
-                        storage: d.arquivoStorage ?? 'firebase',
-                    });
-                }
+                // Laudos novos têm "arquivos"; laudos antigos (um arquivo só) são convertidos
+                setAnexos(normalizarArquivos(d));          
 
                 const snapMed = await getDocs(
                     query(collection(db, 'medicos'), where('clinicaId', '==', clinicaID))
@@ -127,30 +112,94 @@ export default function LaudoEditScreen({ navigation, route }: { navigation: any
         carregar();
     }, []);
 
-    async function escolherArquivo() {
-        const resultado = await DocumentPicker.getDocumentAsync({
-            type: ['application/pdf', 'image/*'],
-            copyToCacheDirectory: true,
-        });
-        if (!resultado.canceled) {
-            setNovoArquivo(resultado.assets[0]);
+    function adicionarArquivos(lote: ArquivoEscolhido[]) {
+        const vagas = LIMITE_ARQUIVOS - anexos.length - novos.length;
+        if (vagas <= 0) {
+            alert(`Limite de ${LIMITE_ARQUIVOS} arquivos por laudo.`);
+            return;
         }
+        if (lote.length > vagas) {
+            alert(`Limite de ${LIMITE_ARQUIVOS} arquivos por laudo. Só os ${vagas} primeiros foram adicionados.`);
+        }
+        setNovos((atuais) => [...atuais, ...lote.slice(0, vagas)]);
     }
 
-    async function visualizar() {
-        if (!anexo) return;
-        try {
-            if (anexo.storage === 'supabase') {
-                const url = await urlDoArquivo(anexo.caminho);
-                await Linking.openURL(url);
-            } else if (anexo.url) {
-                await Linking.openURL(anexo.url);
-            }
-        } catch (erro) {
-            console.log(erro);
-            Alert.alert('Erro', 'Não foi possível abrir o arquivo. Verifique sua conexão e tente novamente.');
-        }
+    function removerNovo(indice: number) {
+        setNovos((atuais) => atuais.filter((_, i) => i !== indice));
     }
+
+    // Só marca para apagar; o arquivo é apagado de verdade ao salvar
+    function removerAnexo(indice: number) {
+        const alvo = anexos[indice];
+        setAnexos((atuais) => atuais.filter((_, i) => i !== indice));
+        setRemovidos((atuais) => [...atuais, alvo]);
+    }
+
+    async function escolherImagens() {
+        const vagas = LIMITE_ARQUIVOS - anexos.length - novos.length;
+        if (vagas <= 0) {
+            alert(`Limite de ${LIMITE_ARQUIVOS} arquivos por laudo.`);
+            return;
+        }
+        const resultado = await ImagePicker.launchImageLibraryAsync({
+            mediaTypes: ['images'],
+            allowsMultipleSelection: true,
+            selectionLimit: vagas,
+        });
+        if (resultado.canceled) return;
+
+        adicionarArquivos(
+            resultado.assets.map((a, i) => ({
+                uri: a.uri,
+                name: a.fileName ?? `imagem_${Date.now()}_${i}.jpg`,
+                mimeType: a.mimeType ?? 'image/jpeg',
+                size: a.fileSize ?? null,
+                tipo: 'imagem' as const,
+            }))
+        );
+    }
+
+    async function escolherPdfs() {
+        const resultado = await DocumentPicker.getDocumentAsync({
+            type: 'application/pdf',
+            multiple: true,
+            copyToCacheDirectory: true,
+        });
+        if (resultado.canceled) return;
+
+        adicionarArquivos(
+            resultado.assets.map((a) => ({
+                uri: a.uri,
+                name: a.name,
+                mimeType: a.mimeType ?? 'application/pdf',
+                size: a.size ?? null,
+                tipo: 'pdf' as const,
+            }))
+        );
+    }
+
+    function escolherArquivo() {
+        Alert.alert('Adicionar arquivos', 'O que você quer anexar?', [
+            { text: 'Imagens da galeria', onPress: escolherImagens },
+            { text: 'Arquivo PDF', onPress: escolherPdfs },
+            { text: 'Cancelar', style: 'cancel' },
+        ]);
+    }
+
+    // Abre o anexo no visualizador do próprio app (sem navegador).
+    // O arquivo tocado vem primeiro, e dá para deslizar para os outros.
+    function visualizar(a: ArquivoLaudo) {
+        setVisualizando([a, ...anexos.filter((x) => x !== a)]);    
+    }
+
+    async function apagarDoStorage(a: ArquivoLaudo) {
+        if (!a.caminho) return;
+        if (a.storage === 'supabase') {
+            await apagarArquivo(a.caminho);
+        } else {
+            await deleteObject(ref(storage, a.caminho));
+        }
+    }    
 
     function fecharSeletor() {
         setSeletor(null);
@@ -185,24 +234,22 @@ export default function LaudoEditScreen({ navigation, route }: { navigation: any
         const [dia, mes, ano] = dataExame.split('/').map(Number);
 
         setSalvando(true);
+
+        const enviados: ArquivoLaudo[] = [];
+        let laudoAtualizado = false;
+
         try {
-            let dadosArquivo = {};
-            const caminhoAntigo = anexo?.caminho ?? null;
-            const storageAntigo = anexo?.storage ?? 'firebase';
-
-            if (novoArquivo) {
-                const caminho = `clinicas/${clinicaID}/laudos/${Date.now()}_${nomeSeguro(novoArquivo.name)}`;
-                await enviarArquivo(caminho, novoArquivo.uri, novoArquivo.mimeType);
-
-                dadosArquivo = {
-                    nomeArquivo: novoArquivo.name,
-                    arquivoUrl: null,
-                    arquivoCaminho: caminho,
-                    arquivoTamanho: novoArquivo.size ?? null,
-                    arquivoTipo: novoArquivo.mimeType ?? null,
-                    arquivoStorage: 'supabase',
-                };
+            for (let i = 0; i < novos.length; i++) {
+                const a = novos[i];
+                setProgresso(`ENVIANDO ${i + 1} DE ${novos.length}...`);
+                const caminho = `clinicas/${clinicaID}/laudos/${Date.now()}_${i}_${nomeSeguro(a.name)}`;
+                await enviarArquivo(caminho, a.uri, a.mimeType);
+                enviados.push({ caminho, nome: a.name, tipo: a.tipo });
             }
+
+            setProgresso('SALVANDO LAUDO...');
+            const listaFinal = [...anexos, ...enviados];
+            const primeiro = listaFinal[0] ?? null;
 
             await updateDoc(doc(db, 'clinicas', clinicaID, 'laudos', laudoId), {
                 pacienteId: pacienteSel.id,
@@ -213,19 +260,25 @@ export default function LaudoEditScreen({ navigation, route }: { navigation: any
                 tipoExame: tipoExame.trim(),
                 dataExame: new Date(ano, mes - 1, dia),
                 observacoes,
-                ...dadosArquivo,
+                // Formato novo (contrato do PDF)
+                arquivos: listaFinal,
+                // Campos antigos, mantidos com o primeiro arquivo para a listagem atual continuar funcionando
+                nomeArquivo: primeiro?.nome ?? null,
+                arquivoUrl: primeiro?.url ?? null,
+                arquivoCaminho: primeiro?.caminho ?? null,
+                arquivoTamanho: null,
+                arquivoTipo: null,
+                arquivoStorage: primeiro ? (primeiro.storage ?? 'supabase') : null,
                 atualizadoEm: serverTimestamp(),
             });
+            laudoAtualizado = true;
 
-            if (novoArquivo && caminhoAntigo) {
+            // Só agora apaga os removidos; se falhar, o laudo já está salvo e segue em frente
+            for (const r of removidos) {
                 try {
-                    if (storageAntigo === 'supabase') {
-                        await apagarArquivo(caminhoAntigo);
-                    } else {
-                        await deleteObject(ref(storage, caminhoAntigo));
-                    }
+                    await apagarDoStorage(r);
                 } catch (e) {
-                    console.log('Não foi possível apagar o arquivo antigo', e);
+                    console.log('Não foi possível apagar o arquivo removido', e);
                 }
             }
 
@@ -233,11 +286,22 @@ export default function LaudoEditScreen({ navigation, route }: { navigation: any
             navigation.goBack();
         } catch (erro) {
             console.log(erro);
-            alert('Erro ao atualizar o laudo.');
+            // Se o laudo não foi atualizado, apaga o que já subiu para não deixar arquivo solto
+            if (!laudoAtualizado) {
+                for (const e of enviados) {
+                    try {
+                        await apagarArquivo(e.caminho as string);
+                    } catch (e2) {
+                        console.log('Não foi possível limpar arquivo enviado', e2);
+                    }
+                }
+            }
+            alert('Erro ao atualizar o laudo. Seus arquivos continuam na lista, tente novamente.');
         } finally {
             setSalvando(false);
+            setProgresso('');
         }
-    }
+    }    
 
     if (!fontsLoaded) return null;
 
@@ -248,11 +312,6 @@ export default function LaudoEditScreen({ navigation, route }: { navigation: any
             </View>
         );
     }
-
-    const ehPdf = (anexo?.tipo ?? anexo?.nome ?? '').toLowerCase().includes('pdf');
-    const infoArquivo = [ehPdf ? 'PDF' : 'Imagem', formatarTamanho(anexo?.tamanho ?? null)]
-        .filter(Boolean)
-        .join(' • ');
 
     return (
         <View style={estilos.container}>
@@ -313,50 +372,71 @@ export default function LaudoEditScreen({ navigation, route }: { navigation: any
                     />
                 </View>
 
-                <Text style={estilos.tituloSecao}>ARQUIVO ANEXO</Text>
+                <Text style={estilos.tituloSecao}>ARQUIVOS ANEXOS</Text>
                 <View style={estilos.cardCampo}>
-                    {novoArquivo ? (
-                        <View style={estilos.arquivoLinha}>
-                            <View style={estilos.arquivoIcone}>
-                                <MaterialCommunityIcons name="file-upload-outline" size={24} color="#006A66" />
-                            </View>
-                            <View style={{ flex: 1 }}>
-                                <Text style={estilos.arquivoNome} numberOfLines={1}>{novoArquivo.name}</Text>
-                                <Text style={estilos.arquivoInfo}>
-                                    Novo arquivo — será enviado ao salvar
-                                </Text>
-                            </View>
-                        </View>
-                    ) : anexo ? (
-                        <>
-                            <View style={estilos.arquivoLinha}>
-                                <View style={estilos.arquivoIcone}>
-                                    <MaterialCommunityIcons
-                                        name={ehPdf ? 'file-pdf-box' : 'file-image-outline'}
-                                        size={28}
-                                        color="#BA1A1A"
-                                    />
-                                </View>
-                                <View style={{ flex: 1 }}>
-                                    <Text style={estilos.arquivoNome} numberOfLines={1}>{anexo.nome}</Text>
-                                    <Text style={estilos.arquivoInfo}>{infoArquivo}</Text>
-                                </View>
-                            </View>
-                            <TouchableOpacity style={estilos.botaoVisualizar} onPress={visualizar}>
-                                <Feather name="download" size={16} color="#FFFFFF" />
-                                <Text style={estilos.botaoVisualizarTexto}>Visualizar</Text>
-                            </TouchableOpacity>
-                        </>
-                    ) : (
+                    {anexos.length === 0 && novos.length === 0 && (
                         <Text style={estilos.arquivoInfo}>Nenhum arquivo anexado.</Text>
                     )}
 
-                    <TouchableOpacity style={estilos.botaoTrocar} onPress={escolherArquivo}>
+                    {anexos.map((a, indice) => (
+                        <View key={`${a.caminho}-${indice}`} style={estilos.anexoItem}>
+                            <View style={estilos.arquivoIcone}>
+                                <MaterialCommunityIcons
+                                    name={a.tipo === 'pdf' ? 'file-pdf-box' : 'file-image-outline'}
+                                    size={28}
+                                    color="#BA1A1A"
+                                />
+                            </View>
+                            <View style={{ flex: 1 }}>
+                                <Text style={estilos.arquivoNome} numberOfLines={1}>{a.nome}</Text>
+                                <Text style={estilos.arquivoInfo}>{a.tipo === 'pdf' ? 'PDF' : 'Imagem'}</Text>
+                            </View>
+                            <TouchableOpacity
+                                style={estilos.anexoRemover}
+                                onPress={() => visualizar(a)}
+                                disabled={salvando}
+                            >
+                                <Feather name="eye" size={20} color="#006A66" />
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                style={estilos.anexoRemover}
+                                onPress={() => removerAnexo(indice)}
+                                disabled={salvando}
+                            >
+                                <Ionicons name="close-circle" size={24} color="#BA1A1A" />
+                            </TouchableOpacity>
+                        </View>
+                    ))}
+
+                    {novos.map((a, indice) => (
+                        <View key={`${a.uri}-${indice}`} style={estilos.anexoItem}>
+                            {a.tipo === 'imagem' ? (
+                                <Image source={{ uri: a.uri }} style={estilos.anexoMiniatura} />
+                            ) : (
+                                <View style={estilos.anexoPdfIcone}>
+                                    <MaterialCommunityIcons name="file-pdf-box" size={28} color="#BA1A1A" />
+                                </View>
+                            )}
+                            <View style={{ flex: 1 }}>
+                                <Text style={estilos.arquivoNome} numberOfLines={1}>{a.name}</Text>
+                                <Text style={estilos.arquivoInfo}>Novo — será enviado ao salvar</Text>
+                            </View>
+                            <TouchableOpacity
+                                style={estilos.anexoRemover}
+                                onPress={() => removerNovo(indice)}
+                                disabled={salvando}
+                            >
+                                <Ionicons name="close-circle" size={24} color="#BA1A1A" />
+                            </TouchableOpacity>
+                        </View>
+                    ))}
+
+                    <TouchableOpacity style={estilos.botaoTrocar} onPress={escolherArquivo} disabled={salvando}>
                         <Text style={estilos.botaoTrocarTexto}>
-                            {anexo || novoArquivo ? 'Trocar arquivo' : 'Anexar arquivo'}
+                            Adicionar arquivos ({anexos.length + novos.length} de {LIMITE_ARQUIVOS})
                         </Text>
                     </TouchableOpacity>
-                </View>
+                </View>                
 
                 <Text style={estilos.tituloSecao}>OBSERVAÇÕES</Text>
                 <View style={estilos.cardCampo}>
@@ -377,7 +457,7 @@ export default function LaudoEditScreen({ navigation, route }: { navigation: any
                     onPress={salvar}
                     disabled={salvando}
                 >
-                    <Text style={estilos.SaveButtonText}>{salvando ? 'SALVANDO...' : 'SALVAR'}</Text>
+                    <Text style={estilos.SaveButtonText}>{salvando ? (progresso || 'SALVANDO...') : 'SALVAR'}</Text>
                 </TouchableOpacity>
             </View>
 
@@ -418,6 +498,12 @@ export default function LaudoEditScreen({ navigation, route }: { navigation: any
                     </View>
                 </TouchableOpacity>
             </Modal>
+
+            <VisualizadorLaudo
+                visible={visualizando !== null}
+                arquivos={visualizando ?? []}
+                onFechar={() => setVisualizando(null)}
+            />
         </View>
     );
 }

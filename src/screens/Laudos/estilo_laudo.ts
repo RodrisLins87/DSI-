@@ -434,6 +434,38 @@ botaoTrocarTexto: {
     color: '#006A66' 
 },
 
+anexoItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F8F9FF',
+    borderWidth: 1,
+    borderColor: '#BFC8CB',
+    borderRadius: 8,
+    padding: 8,
+    marginBottom: 8,
+},
+
+anexoMiniatura: {
+    width: 48,
+    height: 48,
+    borderRadius: 6,
+    marginRight: 12,
+    backgroundColor: '#EEF4FF',
+},
+
+anexoPdfIcone: {
+    width: 48,
+    height: 48,
+    borderRadius: 6,
+    backgroundColor: '#FFDAD6',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+},
+
+anexoRemover: {
+    padding: 8,
+},
 
 })
 
