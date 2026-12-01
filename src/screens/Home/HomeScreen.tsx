@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, StyleSheet, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { doc, getDoc, collection, query, where, getCountFromServer } from 'firebase/firestore';
+import { doc, getDoc, collection, query, where, getCountFromServer, type Query } from 'firebase/firestore';
 import { auth, db } from '../../lib/firebase';
 import { signOut } from 'firebase/auth';
 import BarraNavegacao from '../../utils/BarraNavegacao';
@@ -17,6 +17,17 @@ interface Contadores {
   laudos: number;
   laudosComArquivo: number;
   consultasHoje: number;
+}
+
+// Conta uma consulta sem derrubar a Home inteira se ela for negada ou falhar
+async function contar(nome: string, consulta: Query): Promise<number> {
+  try {
+    const snap = await getCountFromServer(consulta);
+    return snap.data().count;
+  } catch (erro) {
+    console.log(`Erro ao contar ${nome}:`, erro);
+    return 0;
+  }
 }
 
 export default function HomeScreen({ navigation }: { navigation: any }) {
@@ -45,6 +56,8 @@ export default function HomeScreen({ navigation }: { navigation: any }) {
     async function carregarDados(): Promise<void> {
       const clinicaId = auth.currentUser?.uid;
       if (!clinicaId) return;
+      console.log('clinicaId do app:', clinicaId);
+      console.log('uid do Firebase Auth:', auth.currentUser?.uid);
 
       try {
         // 1. Nome da clínica
@@ -59,20 +72,20 @@ export default function HomeScreen({ navigation }: { navigation: any }) {
         // combinou outro nome.
         // Os laudos ficam em clinicas/{clinicaId}/laudos (é onde a LaudoAddScreen salva)
         const laudosRef = collection(db, 'clinicas', clinicaId, 'laudos');
-        const [pacientesSnap, responsaveisSnap, medicosSnap, laudosSnap, laudosComArquivoSnap] = await Promise.all([
-          getCountFromServer(query(collection(db, 'pacientes'), where('clinicaId', '==', clinicaId))),
-          getCountFromServer(query(collection(db, 'responsaveis'), where('clinicaId', '==', clinicaId))),
-          getCountFromServer(query(collection(db, 'medicos'), where('clinicaId', '==', clinicaId))),
-          getCountFromServer(laudosRef),
-          getCountFromServer(query(laudosRef, where('arquivoUrl', '!=', null))),
+        const [pacientes, responsaveis, medicos, laudos, laudosComArquivo] = await Promise.all([
+          contar('pacientes', query(collection(db, 'pacientes'), where('clinicaId', '==', clinicaId))),
+          contar('responsaveis', query(collection(db, 'responsaveis'), where('clinicaId', '==', clinicaId))),
+          contar('medicos', query(collection(db, 'medicos'), where('clinicaId', '==', clinicaId))),
+          contar('laudos', laudosRef),
+          contar('laudosComArquivo', query(laudosRef, where('arquivoUrl', '!=', null))),
         ]);
 
         setContadores({
-          pacientes: pacientesSnap.data().count,
-          responsaveis: responsaveisSnap.data().count,
-          medicos: medicosSnap.data().count,
-          laudos: laudosSnap.data().count,
-          laudosComArquivo: laudosComArquivoSnap.data().count,
+          pacientes,
+          responsaveis,
+          medicos,
+          laudos,
+          laudosComArquivo,
           consultasHoje: 0, // TODO: somar quando a coleção 'consultas' existir com campo de data
         });
       } catch (error) {
