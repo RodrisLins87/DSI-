@@ -168,7 +168,7 @@ async function salvar() {
         if (!laudoSalvo) {
             for (const e of enviados) {
                 try {
-                    await apagarArquivo(e.caminho);
+                    await apagarArquivo(e.caminho as string);
                 } catch (e2) {
                     console.log('Não foi possível limpar arquivo enviado', e2);
                 }
