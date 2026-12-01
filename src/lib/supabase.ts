@@ -23,32 +23,83 @@ export const BUCKET_LAUDOS = 'laudos';
 
 export const VALIDADE_URL_SEGUNDOS = 60 * 60;
 
+export type MotivoErroArquivo = 'rede' | 'nao_encontrado' | 'ja_existe' | 'permissao' | 'desconhecido';
+
+export class ErroArquivo extends Error {
+    motivo: MotivoErroArquivo;
+    constructor(motivo: MotivoErroArquivo, mensagem: string) {
+        super(mensagem);
+        this.name = 'ErroArquivo';
+        this.motivo = motivo;
+    }
+}
+
+function traduzirErro(e: unknown): ErroArquivo {
+    if (e instanceof ErroArquivo) return e;
+
+    const err = e as any;
+    const texto = String(err?.message ?? err?.originalError?.message ?? '').toLowerCase();
+    const status = String(err?.statusCode ?? err?.status ?? '');
+
+    if (texto.includes('network') || texto.includes('failed to fetch') || texto.includes('timed out')) {
+        return new ErroArquivo('rede', 'Sem conexão com o servidor. Verifique a internet e tente novamente.');
+    }
+    if (status === '404' || texto.includes('not found') || texto.includes('object not found')) {
+        return new ErroArquivo('nao_encontrado', 'Arquivo não encontrado. Ele pode ter sido removido.');
+    }
+    if (status === '409' || texto.includes('already exists')) {
+        return new ErroArquivo('ja_existe', 'Já existe um arquivo com esse nome.');
+    }
+    if (status === '401' || status === '403' || texto.includes('row-level security') || texto.includes('unauthorized')) {
+        return new ErroArquivo('permissao', 'Sem permissão para acessar este arquivo.');
+    }
+    return new ErroArquivo('desconhecido', 'Não foi possível concluir a operação com o arquivo.');
+}
+
 export function nomeSeguro(nome: string): string {
     return nome
         .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[̀-ͯ]/g, '')
         .replace(/[^a-zA-Z0-9._-]/g, '_');
 }
 
 export async function enviarArquivo(caminho: string, uri: string, tipo?: string | null): Promise<void> {
-    const resposta = await fetch(uri);
-    const buffer = await resposta.arrayBuffer();
-    const { error } = await supabase.storage.from(BUCKET_LAUDOS).upload(caminho, buffer, {
-        contentType: tipo ?? 'application/octet-stream',
-        upsert: false,
-    });
-    if (error) throw error;
+    try {
+        const resposta = await fetch(uri);
+        if (!resposta.ok) {
+            throw new ErroArquivo('desconhecido', 'Não foi possível ler o arquivo selecionado.');
+        }
+        const buffer = await resposta.arrayBuffer();
+        const { error } = await supabase.storage.from(BUCKET_LAUDOS).upload(caminho, buffer, {
+            contentType: tipo ?? 'application/octet-stream',
+            upsert: false,
+        });
+        if (error) throw error;
+    } catch (e) {
+        throw traduzirErro(e);
+    }
 }
 
 export async function urlDoArquivo(caminho: string): Promise<string> {
-    const { data, error } = await supabase.storage
-        .from(BUCKET_LAUDOS)
-        .createSignedUrl(caminho, VALIDADE_URL_SEGUNDOS);
-    if (error) throw error;
-    return data.signedUrl;
+    try {
+        const { data, error } = await supabase.storage
+            .from(BUCKET_LAUDOS)
+            .createSignedUrl(caminho, VALIDADE_URL_SEGUNDOS);
+        if (error) throw error;
+        if (!data?.signedUrl) {
+            throw new ErroArquivo('nao_encontrado', 'Arquivo não encontrado. Ele pode ter sido removido.');
+        }
+        return data.signedUrl;
+    } catch (e) {
+        throw traduzirErro(e);
+    }
 }
 
 export async function apagarArquivo(caminho: string): Promise<void> {
-    const { error } = await supabase.storage.from(BUCKET_LAUDOS).remove([caminho]);
-    if (error) throw error;
+    try {
+        const { error } = await supabase.storage.from(BUCKET_LAUDOS).remove([caminho]);
+        if (error) throw error;
+    } catch (e) {
+        throw traduzirErro(e);
+    }
 }
