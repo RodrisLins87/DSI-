@@ -163,7 +163,7 @@ export default function LaudoEditScreen({ navigation, route }: { navigation: any
         const resultado = await DocumentPicker.getDocumentAsync({
             type: 'application/pdf',
             multiple: true,
-            copyToCacheDirectory: true,
+            copyToCacheDirectory: false,
         });
         if (resultado.canceled) return;
 
