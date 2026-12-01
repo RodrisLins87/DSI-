@@ -59,7 +59,7 @@ function traduzirErro(e: unknown): ErroArquivo {
 export function nomeSeguro(nome: string): string {
     return nome
         .normalize('NFD')
-        .replace(/[̀-ͯ]/g, '')
+        .replace(/[\u0300-\u036f]/g, '')
         .replace(/[^a-zA-Z0-9._-]/g, '_');
 }
 
@@ -92,6 +92,16 @@ export async function urlDoArquivo(caminho: string): Promise<string> {
         return data.signedUrl;
     } catch (e) {
         throw traduzirErro(e);
+    }
+}
+
+export async function tentarUrlDoArquivo(
+    caminho: string
+): Promise<{ url: string | null; erro: ErroArquivo | null }> {
+    try {
+        return { url: await urlDoArquivo(caminho), erro: null };
+    } catch (e) {
+        return { url: null, erro: traduzirErro(e) };
     }
 }
 
