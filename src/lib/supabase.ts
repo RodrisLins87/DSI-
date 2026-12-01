@@ -66,7 +66,7 @@ export function nomeSeguro(nome: string): string {
 export async function enviarArquivo(caminho: string, uri: string, tipo?: string | null): Promise<void> {
     try {
         const resposta = await fetch(uri);
-        if (!resposta.ok) {
+        if (resposta.status !== 0 && !resposta.ok) {
             throw new ErroArquivo('desconhecido', 'Não foi possível ler o arquivo selecionado.');
         }
         const buffer = await resposta.arrayBuffer();
