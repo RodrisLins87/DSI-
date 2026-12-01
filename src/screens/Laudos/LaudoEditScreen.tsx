@@ -1,6 +1,7 @@
 import {
-    View, ScrollView, Text, TextInput, TouchableOpacity, Modal, FlatList, ActivityIndicator, Linking, Alert, Image,
+    View, ScrollView, Text, TextInput, TouchableOpacity, Modal, FlatList, ActivityIndicator, Alert, Image,
 } from 'react-native';
+
 import React, { useState, useEffect } from 'react';
 import { estilos } from './estilo_laudo';
 import { Ionicons, MaterialCommunityIcons, Feather } from '@expo/vector-icons';
@@ -12,11 +13,12 @@ import {
     collection, doc, getDoc, getDocs, updateDoc, serverTimestamp, query, where,
 } from 'firebase/firestore';
 import { ref, deleteObject } from 'firebase/storage';
-import { enviarArquivo, urlDoArquivo, apagarArquivo, nomeSeguro } from '../../lib/supabase';
+import { enviarArquivo, apagarArquivo, nomeSeguro } from '../../lib/supabase';
 import * as ImagePicker from 'expo-image-picker';
 import {
     ArquivoEscolhido, ArquivoLaudo, LIMITE_ARQUIVOS, normalizarArquivos,
 } from '../../lib/arquivosLaudo';
+import VisualizadorLaudo from '../../components/VisualizadorLaudo';
 
 type Item = { id: string; nome: string; especialidade?: string };
 
@@ -45,6 +47,7 @@ export default function LaudoEditScreen({ navigation, route }: { navigation: any
     const [novos, setNovos] = useState<ArquivoEscolhido[]>([]);
     const [removidos, setRemovidos] = useState<ArquivoLaudo[]>([]);
     const [progresso, setProgresso] = useState('');
+    const [visualizando, setVisualizando] = useState<ArquivoLaudo[] | null>(null);
 
     useEffect(() => {
         async function carregar() {
@@ -75,7 +78,6 @@ export default function LaudoEditScreen({ navigation, route }: { navigation: any
                 }
 
                 // Laudos novos têm "arquivos"; laudos antigos (um arquivo só) são convertidos
-                console.log('normalizarArquivos é:', typeof normalizarArquivos);
                 setAnexos(normalizarArquivos(d));          
 
                 const snapMed = await getDocs(
@@ -184,17 +186,10 @@ export default function LaudoEditScreen({ navigation, route }: { navigation: any
         ]);
     }
 
-    async function visualizar(a: ArquivoLaudo) {
-        try {
-            if (a.storage === 'supabase') {
-                await Linking.openURL(await urlDoArquivo(a.caminho));
-            } else if (a.url) {
-                await Linking.openURL(a.url);
-            }
-        } catch (erro) {
-            console.log(erro);
-            Alert.alert('Erro', 'Não foi possível abrir o arquivo. Verifique sua conexão e tente novamente.');
-        }
+    // Abre o anexo no visualizador do próprio app (sem navegador).
+    // O arquivo tocado vem primeiro, e dá para deslizar para os outros.
+    function visualizar(a: ArquivoLaudo) {
+        setVisualizando([a, ...anexos.filter((x) => x !== a)]);    
     }
 
     async function apagarDoStorage(a: ArquivoLaudo) {
@@ -295,7 +290,7 @@ export default function LaudoEditScreen({ navigation, route }: { navigation: any
             if (!laudoAtualizado) {
                 for (const e of enviados) {
                     try {
-                        await apagarArquivo(e.caminho);
+                        await apagarArquivo(e.caminho as string);
                     } catch (e2) {
                         console.log('Não foi possível limpar arquivo enviado', e2);
                     }
@@ -401,7 +396,7 @@ export default function LaudoEditScreen({ navigation, route }: { navigation: any
                                 onPress={() => visualizar(a)}
                                 disabled={salvando}
                             >
-                                <Feather name="download" size={20} color="#006A66" />
+                                <Feather name="eye" size={20} color="#006A66" />
                             </TouchableOpacity>
                             <TouchableOpacity
                                 style={estilos.anexoRemover}
@@ -503,6 +498,12 @@ export default function LaudoEditScreen({ navigation, route }: { navigation: any
                     </View>
                 </TouchableOpacity>
             </Modal>
+
+            <VisualizadorLaudo
+                visible={visualizando !== null}
+                arquivos={visualizando ?? []}
+                onFechar={() => setVisualizando(null)}
+            />
         </View>
     );
 }

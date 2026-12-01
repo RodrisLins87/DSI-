@@ -1,11 +1,13 @@
 import React, { useCallback, useState } from 'react';
-import { View, Text, TextInput, FlatList, TouchableOpacity, Alert, Linking } from 'react-native';
+import { View, Text, TextInput, FlatList, TouchableOpacity, Alert } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
-import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons, MaterialIcons } from '@expo/vector-icons';
 import { collection, query, orderBy, getDocs, deleteDoc, doc, Timestamp } from 'firebase/firestore';
 import { ref, deleteObject } from 'firebase/storage';
 import { auth, db, storage } from '../../lib/firebase';
-import { urlDoArquivo, apagarArquivo } from '../../lib/supabase';
+import { apagarArquivo } from '../../lib/supabase';
+import { ArquivoLaudo, normalizarArquivos } from '../../lib/arquivosLaudo';
+import VisualizadorLaudo from '../../components/VisualizadorLaudo';
 import SwipeableRow from '../../utils/SwipeableRow';
 import ConfirmDeleteModal from '../../utils/ConfirmDeleteModal';
 import BarraNavegacao from '../../utils/BarraNavegacao';
@@ -22,6 +24,7 @@ interface Laudo {
   arquivoUrl: string | null;
   arquivoCaminho: string | null;
   arquivoStorage?: string | null;
+  arquivos?: ArquivoLaudo[] | null; // novo formato, com vários anexos
 }
 
 const MESES = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
@@ -53,6 +56,7 @@ export default function ListagemLaudosScreen({ navigation }: { navigation: any }
   const [busca, setBusca] = useState('');
   const [laudoParaExcluir, setLaudoParaExcluir] = useState<Laudo | null>(null);
   const [excluindo, setExcluindo] = useState(false);
+  const [anexosAbertos, setAnexosAbertos] = useState<ArquivoLaudo[] | null>(null);
 
   async function fetchLaudos(): Promise<void> {
     const clinicaId = auth.currentUser?.uid;
@@ -84,19 +88,14 @@ export default function ListagemLaudosScreen({ navigation }: { navigation: any }
       normalizar(l.medicoNome ?? '').includes(termo),
   );
 
-  async function abrirArquivo(l: Laudo) {
-    try {
-      if (l.arquivoStorage === 'supabase' && l.arquivoCaminho) {
-        await Linking.openURL(await urlDoArquivo(l.arquivoCaminho));
-      } else if (l.arquivoUrl) {
-        await Linking.openURL(l.arquivoUrl);
-      } else {
-        Alert.alert('Sem anexo', 'Este laudo não possui arquivo anexado.');
-      }
-    } catch (erro) {
-      console.log(erro);
-      Alert.alert('Erro', 'Não foi possível abrir o arquivo. Verifique sua conexão e tente novamente.');
+  // Abre os anexos no visualizador do próprio app (sem navegador)
+  function abrirAnexos(l: Laudo) {
+    const arquivos = normalizarArquivos(l);
+    if (arquivos.length === 0) {
+      Alert.alert('Sem anexo', 'Este laudo não possui arquivo anexado.');
+      return;
     }
+    setAnexosAbertos(arquivos);
   }
 
   async function confirmarExclusao(): Promise<void> {
@@ -184,6 +183,21 @@ export default function ListagemLaudosScreen({ navigation }: { navigation: any }
                       {medico}
                     </Text>
                   </View>
+
+                  {normalizarArquivos(item).length > 0 && (
+                    <TouchableOpacity
+                      style={{ flexDirection: 'row', alignItems: 'center', marginTop: 10 }}
+                      activeOpacity={0.7}
+                      onPress={() => abrirAnexos(item)}
+                    >
+                      <MaterialIcons name="attach-file" size={16} color="#00497A" />
+                      <Text style={{ fontSize: 13, color: '#00497A', marginLeft: 4 }}>
+                        {normalizarArquivos(item).length === 1
+                          ? 'Ver anexo'
+                          : `Ver ${normalizarArquivos(item).length} anexos`}
+                      </Text>
+                    </TouchableOpacity>
+                  )}
                 </TouchableOpacity>
               </SwipeableRow>
             );
@@ -193,6 +207,12 @@ export default function ListagemLaudosScreen({ navigation }: { navigation: any }
       </View>
 
       <BarraNavegacao ativa="inicio" />
+
+      <VisualizadorLaudo
+        visible={anexosAbertos !== null}
+        arquivos={anexosAbertos ?? []}
+        onFechar={() => setAnexosAbertos(null)}
+      />
 
       <ConfirmDeleteModal
         visible={laudoParaExcluir !== null}

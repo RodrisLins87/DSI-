@@ -6,6 +6,7 @@ import { collection, addDoc, doc, getDoc, getDocs, updateDoc, query, where, serv
 import { auth, db } from '../../lib/firebase';
 import { maskCPF, maskPhone, maskDate, maskCEP, isValidDate } from '../../utils/masks';
 import { buscarCep, limparCep } from '../../lib/cep';
+import { coordenadasDoEndereco } from '../../lib/geocodificar';
 
 // Situação da consulta do CEP na ViaCEP
 // vazio: nada digitado | incompleto: menos de 8 dígitos | buscando: consultando
@@ -26,6 +27,11 @@ const COR = {
 // remove acentos e deixa minúsculo para a busca (igual às outras telas)
 const normalizar = (s: string): string =>
   s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+// Texto que identifica o endereço. Serve para saber se o endereço mudou desde que o paciente foi salvo
+// (se não mudou, reaproveitamos lat/lng e não consultamos o geocodificador de novo).
+const chaveEndereco = (e: { logradouro: string; numero: string; bairro: string; cidade: string; uf: string }): string =>
+  [e.logradouro, e.numero, e.bairro, e.cidade, e.uf].map((p) => normalizar(p.trim())).join('|');
 
 // "15/05/2010" -> idade em anos. Retorna null se a data for inválida ou estiver incompleta.
 function calcularIdade(dataNascimento: string): number | null {
@@ -88,6 +94,9 @@ export default function FormularioPacienteScreen({ navigation, route }: { naviga
   // Guarda o último CEP consultado, para ignorar respostas atrasadas se o usuário trocar o CEP no meio.
   const ultimoCepConsultado = useRef('');
 
+    // Só na edição: endereço + coordenadas que o paciente já tinha salvas.
+  const coordenadasSalvas = useRef<{ chave: string; lat: number; lng: number } | null>(null);
+
   // Só no modo edição: busca os dados atuais do paciente
   useEffect(() => {
     if (!pacienteId) return;
@@ -121,7 +130,21 @@ export default function FormularioPacienteScreen({ navigation, route }: { naviga
             setBairroEditavel(!dados.bairro);
             setStatusCep('ok');
             ultimoCepConsultado.current = cepSalvo;
+                        if (typeof dados.lat === 'number' && typeof dados.lng === 'number') {
+              coordenadasSalvas.current = {
+                chave: chaveEndereco({
+                  logradouro: dados.logradouro ?? '',
+                  numero: dados.numero ?? '',
+                  bairro: dados.bairro ?? '',
+                  cidade: dados.cidade ?? '',
+                  uf: dados.uf ?? '',
+                }),
+                lat: dados.lat,
+                lng: dados.lng,
+              };
+            }
           }
+
         } else {
           Alert.alert('Erro', 'Paciente não encontrado.');
           navigation.goBack();
@@ -270,7 +293,15 @@ export default function FormularioPacienteScreen({ navigation, route }: { naviga
 
     setSalvando(true);
     try {
-      const dados = {
+              // Coordenadas: calculadas só aqui, no salvamento. Se o endereço não mudou, reaproveita as já salvas.
+        // Se a geocodificação falhar, salva mesmo assim com lat/lng null (o paciente só não entra no mapa).
+        const endereco = { logradouro: logradouro.trim(), numero: numero.trim(), bairro: bairro.trim(), cidade, uf };
+        const chave = chaveEndereco(endereco);
+        const salvas = coordenadasSalvas.current;
+        const coordenadas =
+          salvas && salvas.chave === chave ? { lat: salvas.lat, lng: salvas.lng } : await coordenadasDoEndereco(endereco);
+      
+        const dados = {
         nomeCompleto: nomeCompleto.trim(),
         cpf,
         dataNascimento,
@@ -288,8 +319,8 @@ export default function FormularioPacienteScreen({ navigation, route }: { naviga
         cidade,
         uf,
         // INTEGRANTE 2: trocar pelo resultado de coordenadasDoEndereco(...) (src/lib/geocodificar.ts)
-        lat: null as number | null,
-        lng: null as number | null,
+        lat: coordenadas?.lat ?? null,
+        lng: coordenadas?.lng ?? null,
       };
 
       if (modoEdicao) {
