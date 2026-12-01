@@ -3,12 +3,23 @@
 
 export type TipoArquivo = 'imagem' | 'pdf';
 
+export const LIMITE_ARQUIVOS = 10;
+
 export interface ArquivoLaudo {
   caminho?: string | null; // caminho no Supabase (ou no Firebase Storage, nos laudos antigos)
   url?: string | null; // URL direta (só laudos antigos do Firebase Storage)
   nome?: string;
   tipo?: TipoArquivo;
   storage?: 'supabase' | 'firebase';
+}
+
+// Arquivo escolhido no celular, ainda não enviado
+export interface ArquivoEscolhido {
+  uri: string;
+  name: string;
+  mimeType?: string | null;
+  size?: number | null;
+  tipo: TipoArquivo;
 }
 
 interface LaudoComArquivos {
