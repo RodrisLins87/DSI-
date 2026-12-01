@@ -1,5 +1,5 @@
 import {
-    View, ScrollView, Text, TextInput, TouchableOpacity, Modal, FlatList, ActivityIndicator, Linking, Alert,
+    View, ScrollView, Text, TextInput, TouchableOpacity, Modal, FlatList, ActivityIndicator,
 } from 'react-native';
 import React, { useState, useEffect } from 'react';
 import { estilos } from './estilo_laudo';
@@ -12,7 +12,9 @@ import {
     collection, doc, getDoc, getDocs, updateDoc, serverTimestamp, query, where,
 } from 'firebase/firestore';
 import { ref, deleteObject } from 'firebase/storage';
-import { enviarArquivo, urlDoArquivo, apagarArquivo, nomeSeguro } from '../../lib/supabase';
+import { enviarArquivo, apagarArquivo, nomeSeguro } from '../../lib/supabase';
+import { ArquivoLaudo } from '../../lib/arquivosLaudo';
+import VisualizadorLaudo from '../../components/VisualizadorLaudo';
 
 type Item = { id: string; nome: string; especialidade?: string };
 
@@ -53,6 +55,7 @@ export default function LaudoEditScreen({ navigation, route }: { navigation: any
 
     const [anexo, setAnexo] = useState<Anexo | null>(null);
     const [novoArquivo, setNovoArquivo] = useState<DocumentPicker.DocumentPickerAsset | null>(null);
+    const [visualizando, setVisualizando] = useState<ArquivoLaudo[] | null>(null);
 
     useEffect(() => {
         async function carregar() {
@@ -137,19 +140,19 @@ export default function LaudoEditScreen({ navigation, route }: { navigation: any
         }
     }
 
-    async function visualizar() {
+    // Abre o anexo no visualizador do próprio app (sem navegador)
+    function visualizar() {
         if (!anexo) return;
-        try {
-            if (anexo.storage === 'supabase') {
-                const url = await urlDoArquivo(anexo.caminho);
-                await Linking.openURL(url);
-            } else if (anexo.url) {
-                await Linking.openURL(anexo.url);
-            }
-        } catch (erro) {
-            console.log(erro);
-            Alert.alert('Erro', 'Não foi possível abrir o arquivo. Verifique sua conexão e tente novamente.');
-        }
+        const pdf = (anexo.tipo ?? anexo.nome ?? '').toLowerCase().includes('pdf');
+        setVisualizando([
+            {
+                caminho: anexo.caminho,
+                url: anexo.storage === 'supabase' ? null : anexo.url,
+                storage: anexo.storage,
+                tipo: pdf ? 'pdf' : 'imagem',
+                nome: anexo.nome,
+            },
+        ]);
     }
 
     function fecharSeletor() {
@@ -343,7 +346,7 @@ export default function LaudoEditScreen({ navigation, route }: { navigation: any
                                 </View>
                             </View>
                             <TouchableOpacity style={estilos.botaoVisualizar} onPress={visualizar}>
-                                <Feather name="download" size={16} color="#FFFFFF" />
+                                <Feather name="eye" size={16} color="#FFFFFF" />
                                 <Text style={estilos.botaoVisualizarTexto}>Visualizar</Text>
                             </TouchableOpacity>
                         </>
@@ -418,6 +421,12 @@ export default function LaudoEditScreen({ navigation, route }: { navigation: any
                     </View>
                 </TouchableOpacity>
             </Modal>
+
+            <VisualizadorLaudo
+                visible={visualizando !== null}
+                arquivos={visualizando ?? []}
+                onFechar={() => setVisualizando(null)}
+            />
         </View>
     );
 }
