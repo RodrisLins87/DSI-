@@ -1,5 +1,6 @@
 import 'react-native-url-polyfill/auto';
 import { createClient } from '@supabase/supabase-js';
+import * as FileSystem from 'expo-file-system/legacy';
 
 const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL as string;
 const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY as string;
@@ -63,17 +64,32 @@ export function nomeSeguro(nome: string): string {
         .replace(/[^a-zA-Z0-9._-]/g, '_');
 }
 
+function base64ParaBytes(b64: string): Uint8Array {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+}
+
 export async function enviarArquivo(caminho: string, uri: string, tipo?: string | null): Promise<void> {
     try {
-        const resposta = await fetch(uri);
-        if (resposta.status !== 0 && !resposta.ok) {
+        let base64: string;
+        try {
+            base64 = await FileSystem.readAsStringAsync(uri, { encoding: 'base64' });
+        } catch (leitura) {
+            console.log('[enviarArquivo] falha ao ler arquivo:', leitura, uri);
             throw new ErroArquivo('desconhecido', 'Não foi possível ler o arquivo selecionado.');
         }
-        const buffer = await resposta.arrayBuffer();
-        const { error } = await supabase.storage.from(BUCKET_LAUDOS).upload(caminho, buffer, {
-            contentType: tipo ?? 'application/octet-stream',
-            upsert: false,
-        });
+        if (!base64) {
+            throw new ErroArquivo('desconhecido', 'O arquivo selecionado está vazio.');
+        }
+        const bytes = base64ParaBytes(base64);
+        const { error } = await supabase.storage
+            .from(BUCKET_LAUDOS)
+            .upload(caminho, bytes.buffer as ArrayBuffer, {
+                contentType: tipo ?? 'application/octet-stream',
+                upsert: false,
+            });
         if (error) throw error;
     } catch (e) {
         throw traduzirErro(e);
