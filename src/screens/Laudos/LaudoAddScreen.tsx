@@ -81,7 +81,7 @@ async function escolherPdfs() {
     const resultado = await DocumentPicker.getDocumentAsync({
         type: 'application/pdf',
         multiple: true,
-        copyToCacheDirectory: true,
+        copyToCacheDirectory: false,
     });
     if (resultado.canceled) return;
 

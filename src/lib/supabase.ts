@@ -71,11 +71,27 @@ function base64ParaBytes(b64: string): Uint8Array {
     return bytes;
 }
 
+async function lerBase64(uri: string): Promise<string> {
+    try {
+        return await FileSystem.readAsStringAsync(uri, { encoding: 'base64' });
+    } catch (primeiroErro) {
+        console.log('[enviarArquivo] leitura direta falhou:', primeiroErro, uri);
+        // Segunda tentativa: copia para um nome simples no cache e lê dali
+        const destino = `${FileSystem.cacheDirectory}upload_${Date.now()}`;
+        await FileSystem.copyAsync({ from: uri, to: destino });
+        try {
+            return await FileSystem.readAsStringAsync(destino, { encoding: 'base64' });
+        } finally {
+            FileSystem.deleteAsync(destino, { idempotent: true }).catch(() => {});
+        }
+    }
+}
+
 export async function enviarArquivo(caminho: string, uri: string, tipo?: string | null): Promise<void> {
     try {
         let base64: string;
         try {
-            base64 = await FileSystem.readAsStringAsync(uri, { encoding: 'base64' });
+            base64 = await lerBase64(uri);
         } catch (leitura) {
             console.log('[enviarArquivo] falha ao ler arquivo:', leitura, uri);
             throw new ErroArquivo('desconhecido', 'Não foi possível ler o arquivo selecionado.');
